@@ -132,7 +132,7 @@ def test_rendered_template_matches_schema() -> None:
     doc = yaml.safe_load(text)
     assert list(validator.iter_errors(doc)) == []
     assert "| where" not in text
-    assert "/Users/" not in text
+    assert "/Users/" not in text  # leak-scan-allow
 
 
 def test_create_name_too_short_creates_nothing(repo: Path) -> None:
