@@ -134,6 +134,7 @@ DEP organizes the work into **four layers**. This table is honest about the curr
 | `dep validate` | Checks a `detection.yml` file (its structure only) |
 | `dep validate-repo` | Checks the **whole repository**: descriptions, allowed lists, referenced files, duplicate IDs and the environments configuration |
 | `dep commit` | Validates, warns if you forgot to bump the version, enforces a standard message format and saves the commit. It refuses to commit directly on the production branch |
+| `dep console` | Opens an interactive terminal that keeps the repository, branch, environment and detection progress visible, and guides you through the same commands step by step |
 
 ### What it does **not** do yet
 
@@ -518,6 +519,50 @@ Commit on a work branch and open a pull request, or pass --allow-protected.
 | There is nothing to save | Says so and exits without error |
 
 **`dep` never deletes or modifies your files.** It only reads, validates and saves the commit.
+
+### 8.8 The interactive console (`dep console`)
+
+`dep console` wraps the same commands in a full-screen interactive terminal, in the spirit of the OpenCode interface. It does not replace them: every command keeps working exactly as before. The screen is divided into:
+
+- An **input panel** at the bottom, where you type slash commands. Commands **autocomplete** as you type: press `Tab` to accept the first suggestion, or the arrow keys to pick one from the list.
+- A **scrollable output panel** with the transcript: your commands, the guided questions and the results.
+- A **sidebar** on the right with the **active repository**, the **branch**, the **environment**, the upstream divergence, the pending files and the **progress of the detection** you are working on. It refreshes from the repository state after every command.
+
+On top of that, the console adds two things:
+
+- A guided flow per detection: create it, validate it, commit it and see it reach the development branch. A step that is not ready is shown as blocked, with the reason and the command that unblocks it.
+- Safety rails: a command that would skip a step (for example committing before validating, or creating a detection on the production branch) is **blocked with an explanation**, never silently allowed.
+
+It needs a real terminal: if standard input is redirected, it exits with an error instead of waiting for input. If your terminal cannot run the full-screen interface, `dep console --line` gives you the same commands as a plain line-by-line prompt.
+
+Inside the console you type slash commands:
+
+| Command | What it does |
+|---|---|
+| `/help` | Lists every command with its arguments and a short description |
+| `/repo [name]` | Lists the registered repositories and lets you select the active one |
+| `/init-repo` | Asks for a path and an optional remote URL, creates the repository, leaves it on the development branch and registers it |
+| `/config-remote-repo [url]` | Sets or replaces the `origin` remote of the active repository, keeping the configuration file in sync |
+| `/status` | Shows the repository, branch, environment, upstream, commits ahead/behind, pending files and the detection flow |
+| `/fetch` | Refreshes the remote references (`git fetch --prune`). Divergence is always reported against the last fetch |
+| `/view-branch` | Lists local and remote branches with the environment each one maps to |
+| `/switch-branch [name]` | Switches branch, refusing when there are pending changes or an operation in progress. Creates a tracking branch for a remote-only name |
+| `/create-feature <DET-ID>` | Creates `feature/<DET-ID>-<slug>` from the development branch |
+| `/new-detection` | Runs the same scaffold as `dep new-detection`, asking for the name and the platforms, and starts a flow for the new detection |
+| `/validate [path]` | Runs the same schema validation as `dep validate` |
+| `/validate-repo` | Runs the same repository validation as `dep validate-repo` |
+| `/commit` | Runs the same commit as `dep commit`, after checking validation and branch protection |
+| `/exit` | Leaves the console (end-of-file works too) |
+
+**Where your repositories are remembered.** The console keeps a small local file with the registered repositories (name, absolute path and optional remote URL) and which one is active. It is created on the first run and it is **outside any repository**, so it is never committed:
+
+1. The path in the `DEP_CONFIG` environment variable, if set.
+2. `$XDG_CONFIG_HOME/dep/config.json`, if `XDG_CONFIG_HOME` is set.
+3. `~/.config/dep/config.json` on Linux and macOS, `%APPDATA%\dep\config.json` on Windows.
+
+The file is written atomically with permissions `0600` and contains **no tokens, passwords or credentials**. If it becomes invalid, the console tells you which file is broken and stops without overwriting it, so you can fix or delete it.
+
+The console never edits your detection files, never stages changes and never commits on its own: every write comes from a command you run.
 
 ---
 
