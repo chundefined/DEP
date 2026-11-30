@@ -1,9 +1,9 @@
 """DEP - Textual front-end for the interactive console.
 
-The layout follows the OpenCode terminal: an input panel separated from a
-scrollable output panel, and a sidebar with repository, branch, environment and
-detection progress. The session engine runs in a worker thread, so dispatch,
-gates, flows and delegation are exactly the same as in the line-based REPL.
+The layout separates an input panel from a scrollable output panel, and adds a
+sidebar with repository, branch, environment and detection progress. The session
+engine runs in a worker thread, so dispatch, gates, flows and delegation are
+exactly the same as in the line-based REPL.
 """
 
 from __future__ import annotations

@@ -522,7 +522,7 @@ Commit on a work branch and open a pull request, or pass --allow-protected.
 
 ### 8.8 The interactive console (`dep console`)
 
-`dep console` wraps the same commands in a full-screen interactive terminal, in the spirit of the OpenCode interface. It does not replace them: every command keeps working exactly as before. The screen is divided into:
+`dep console` wraps the same commands in a full-screen interactive terminal with a panel-based layout. It does not replace them: every command keeps working exactly as before. The screen is divided into:
 
 - An **input panel** at the bottom, where you type slash commands. Commands **autocomplete** as you type: press `Tab` to accept the first suggestion, or the arrow keys to pick one from the list.
 - A **scrollable output panel** with the transcript: your commands, the guided questions and the results.
