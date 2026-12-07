@@ -69,14 +69,18 @@ class Config:
 
     schema_version: str = SCHEMA_VERSION
     active_repo: str | None = None
+    theme: str | None = None
     repos: list[RepoEntry] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
             "schema_version": self.schema_version,
             "active_repo": self.active_repo,
             "repos": [entry.to_dict() for entry in self.repos],
         }
+        if self.theme is not None:
+            data["theme"] = self.theme
+        return data
 
     def find(self, name: str) -> RepoEntry | None:
         for entry in self.repos:
@@ -152,6 +156,10 @@ def load_config(path: Path) -> Config:
     if active is not None and not isinstance(active, str):
         raise ConfigError(path, "'active_repo' must be a string or null")
 
+    theme = raw.get("theme")
+    if theme is not None and not isinstance(theme, str):
+        raise ConfigError(path, "'theme' must be a string or null")
+
     repos_raw = raw.get("repos", [])
     if not isinstance(repos_raw, list):
         raise ConfigError(path, "'repos' must be a list")
@@ -163,7 +171,7 @@ def load_config(path: Path) -> Config:
         except ValueError as exc:
             raise ConfigError(path, str(exc)) from exc
 
-    config = Config(schema_version=version, active_repo=active, repos=repos)
+    config = Config(schema_version=version, active_repo=active, theme=theme, repos=repos)
     if config.active_repo and config.find(config.active_repo) is None:
         raise ConfigError(path, f"active_repo '{config.active_repo}' is not registered")
     return config

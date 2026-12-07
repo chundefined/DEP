@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 from pathlib import Path
@@ -676,3 +677,86 @@ def test_end_to_end_detection_flow(tmp_path: Path):
     assert [step.state for step in steps] == ["done", "done", "done", "current"]
     assert "develop" in steps[3].reason
     assert commits(target) == 2
+
+
+def test_theme_lists_palettes_and_marks_current(tmp_path: Path):
+    app, out, _ = make_app(tmp_path)
+    assert app.dispatch("/theme") == 0
+    joined = text(out)
+    for name in ("graphite", "midnight", "rose", "mint"):
+        assert name in joined
+    assert "  * graphite:" in joined
+
+
+def test_theme_selection_persists_and_notifies(tmp_path: Path):
+    app, out, _ = make_app(tmp_path)
+    callbacks: list[str] = []
+    app.on_theme_changed = lambda: callbacks.append(app.store.config.theme)
+
+    assert app.dispatch("/theme midnight") == 0
+    assert callbacks == ["midnight"]
+    assert json.loads(app.store.path.read_text())["theme"] == "midnight"
+    app.store.ensure()
+    assert app.store.config.theme == "midnight"
+
+    out.clear()
+    assert app.dispatch("/theme") == 0
+    assert "  * midnight:" in text(out)
+
+
+def test_theme_unknown_name_changes_nothing(tmp_path: Path):
+    app, out, _ = make_app(tmp_path)
+    before = app.store.path.read_text()
+    callbacks: list[str] = []
+    app.on_theme_changed = lambda: callbacks.append("called")
+
+    assert app.dispatch("/theme nope") == 1
+    assert "Unknown palette: nope" in text(out)
+    assert "graphite" in text(out) and "mint" in text(out)
+    assert app.store.config.theme is None
+    assert app.store.path.read_text() == before
+    assert callbacks == []
+
+
+def test_theme_save_failure_rolls_back(tmp_path: Path, monkeypatch):
+    app, out, _ = make_app(tmp_path)
+    app.store.config.theme = "rose"
+    app.store.save()
+    before = app.store.path.read_text()
+    callbacks: list[str] = []
+    app.on_theme_changed = lambda: callbacks.append("called")
+
+    def fail_save():
+        raise OSError("disk full")
+
+    monkeypatch.setattr(app.store, "save", fail_save)
+    assert app.dispatch("/theme mint") == 1
+    assert "Cannot save palette" in text(out)
+    assert app.store.config.theme == "rose"
+    assert app.store.path.read_text() == before
+    assert callbacks == []
+
+
+def test_theme_catalog_hook_lists_injected_themes(tmp_path: Path):
+    app, out, _ = make_app(tmp_path)
+    app.theme_catalog = lambda: {
+        "graphite": "curated", "dracula": "Built-in Textual theme"
+    }
+    app.active_theme_name = lambda: "dracula"
+
+    assert app.dispatch("/theme") == 0
+    joined = text(out)
+    assert "  * dracula: Built-in Textual theme" in joined
+    assert "  graphite: curated" in joined
+
+
+def test_theme_catalog_hook_accepts_builtin_name(tmp_path: Path):
+    app, out, _ = make_app(tmp_path)
+    app.theme_catalog = lambda: {"graphite": "curated", "nord": "Built-in Textual theme"}
+    app.active_theme_name = lambda: "graphite"
+    callbacks: list[str] = []
+    app.on_theme_changed = lambda: callbacks.append("called")
+
+    assert app.dispatch("/theme nord") == 0
+    assert app.store.config.theme == "nord"
+    assert callbacks == ["called"]

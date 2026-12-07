@@ -94,9 +94,16 @@ def _cmd_new_detection(args: argparse.Namespace) -> int:
 def _cmd_console(args: argparse.Namespace) -> int:
     """Run the interactive console."""
     from dep.console.app import ConsoleApp
-    from dep.console.config import ConfigStore
+    from dep.console.config import ConfigError, ConfigStore
 
-    engine = ConsoleApp(ConfigStore())
+    store = ConfigStore()
+    try:
+        store.ensure()
+    except ConfigError as exc:
+        print(f"Cannot start: {exc}")
+        return 2
+
+    engine = ConsoleApp(store)
     if args.line:
         return engine.run()
 

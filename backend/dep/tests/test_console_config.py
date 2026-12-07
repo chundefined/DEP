@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from dep.console import config as config_module
+from dep.console.palettes import resolve
 from dep.console.config import (
     ConfigError,
     ConfigStore,
@@ -282,3 +283,39 @@ def test_save_config_atomic_shape(tmp_path: Path):
     config = load_config(path)
     save_config(path, config)
     assert json.loads(path.read_text())["schema_version"] == "1.0.0"
+
+
+def test_theme_preference_round_trip(tmp_path: Path):
+    store = store_at(tmp_path)
+    store.ensure()
+    assert store.config.theme is None
+    assert "theme" not in json.loads(store.path.read_text())
+
+    store.config.theme = "midnight"
+    store.save()
+    raw = json.loads(store.path.read_text())
+    assert raw["theme"] == "midnight"
+    assert raw["schema_version"] == "1.0.0"
+    store.ensure()
+    assert store.config.theme == "midnight"
+
+
+def test_unknown_theme_falls_back_without_rewriting(tmp_path: Path):
+    store = store_at(tmp_path)
+    store.path.parent.mkdir(parents=True, exist_ok=True)
+    store.path.write_text(json.dumps({"schema_version": "1.0.0", "theme": "gone", "repos": []}))
+    before = store.path.read_text()
+    store.ensure()
+    assert store.config.theme == "gone"
+    assert resolve(store.config.theme).name == "graphite"
+    assert store.path.read_text() == before
+
+
+def test_malformed_theme_is_refused(tmp_path: Path):
+    store = store_at(tmp_path)
+    store.path.parent.mkdir(parents=True, exist_ok=True)
+    store.path.write_text(json.dumps({"schema_version": "1.0.0", "theme": 42, "repos": []}))
+    with pytest.raises(ConfigError) as exc:
+        store.ensure()
+    assert "'theme' must be a string or null" in str(exc.value)
+    assert json.loads(store.path.read_text())["theme"] == 42

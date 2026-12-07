@@ -24,7 +24,7 @@ from dep.cli.commit_cmd import MESSAGE_FORMAT, commit_repo, validate_message
 from dep.cli.new_detection import new_detection
 from dep.cli.repo import init_repo, validate_repo
 from dep.cli.validate import validate_file
-from dep.console import registry, render, state
+from dep.console import palettes, registry, render, state
 from dep.console.config import (
     ConfigError,
     ConfigStore,
@@ -73,11 +73,15 @@ class ConsoleApp:
         self.flows: dict[str, FlowState] = {}
         self.validation_cache = ValidationCache()
         self.current_detection: str | None = None
+        self.on_theme_changed: Callable[[], None] | None = None
+        self.theme_catalog: Callable[[], dict[str, str]] | None = None
+        self.active_theme_name: Callable[[], str] | None = None
         self._running = True
         self._exit_code = 0
         self._catalog = self._build_catalog()
         self._handlers: dict[str, Callable[[str], int]] = {
             "help": self._cmd_help,
+            "theme": self._cmd_theme,
             "repo": self._cmd_repo,
             "init-repo": self._cmd_init_repo,
             "config-remote-repo": self._cmd_config_remote_repo,
@@ -98,6 +102,7 @@ class ConsoleApp:
     def _build_catalog(self) -> list[CommandSpec]:
         return [
             CommandSpec("help", "/help", "Show this help"),
+            CommandSpec("theme", "/theme [name]", "List or select the console palette"),
             CommandSpec("repo", "/repo [name]", "List and select registered repositories"),
             CommandSpec("init-repo", "/init-repo", "Create and register a new repository"),
             CommandSpec(
@@ -170,6 +175,8 @@ class ConsoleApp:
             self.write(f"Cannot start: {exc}")
             return 2
 
+        if self.on_theme_changed is not None:
+            self.on_theme_changed()
         self._startup()
 
         while self._running:
@@ -362,6 +369,40 @@ class ConsoleApp:
     def _cmd_help(self, args: str) -> int:
         for line in render.help_lines(self._catalog):
             self.write(line)
+        return 0
+
+    def _cmd_theme(self, args: str) -> int:
+        name = args.strip()
+        catalog = self.theme_catalog() if self.theme_catalog is not None else {
+            palette.name: palette.description for palette in palettes.PALETTES.values()
+        }
+        current = (
+            self.active_theme_name()
+            if self.active_theme_name is not None
+            else palettes.resolve(self.store.config.theme).name
+        )
+        if not name:
+            self.write("Palettes:")
+            for theme_name, description in catalog.items():
+                marker = "*" if theme_name == current else " "
+                self.write(f"  {marker} {theme_name}: {description}")
+            return 0
+        if name not in catalog:
+            self.write(f"Unknown palette: {name}")
+            self.write("Available: " + ", ".join(catalog))
+            return 1
+
+        previous = self.store.config.theme
+        self.store.config.theme = name
+        try:
+            self.store.save()
+        except OSError as exc:
+            self.store.config.theme = previous
+            self.write(f"Cannot save palette: {exc}")
+            return 1
+        self.write(f"Palette: {name}")
+        if self.on_theme_changed is not None:
+            self.on_theme_changed()
         return 0
 
     def _cmd_exit(self, args: str) -> int:

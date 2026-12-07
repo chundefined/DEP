@@ -14,10 +14,32 @@ from typing import Iterable
 
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical
+from textual.events import Key, MouseDown
+from textual.theme import Theme
 from textual.widgets import Footer, Header, Input, Label, ListItem, ListView, RichLog, Static
 
-from dep.console import render, state
+from dep.console import palettes, render, state
 from dep.console.app import ConsoleApp
+
+
+def _textual_theme(palette: palettes.Palette) -> Theme:
+    return Theme(
+        name=palette.name,
+        primary=palette.primary,
+        secondary=palette.secondary,
+        warning=palette.warning,
+        error=palette.error,
+        success=palette.success,
+        accent=palette.accent,
+        foreground=palette.foreground,
+        background=palette.background,
+        surface=palette.surface,
+        panel=palette.surface,
+        boost=palette.background,
+        dark=True,
+        luminosity_spread=0.0,
+        text_alpha=1.0,
+    )
 
 
 class ConsoleTUI(App):
@@ -26,29 +48,116 @@ class ConsoleTUI(App):
     TITLE = "DEP console"
 
     CSS = """
+    Screen {
+        background: $background;
+        color: $foreground;
+    }
     #body {
         height: 1fr;
+        background: $background;
     }
     #main {
         width: 1fr;
+        background: $background;
     }
     #output {
         height: 1fr;
-        border: solid $primary;
+        border: none;
         padding: 0 1;
+        background: $background;
+        color: $foreground;
+        background-tint: $foreground 3%;
+        scrollbar-size: 1 1;
+        scrollbar-color: $primary 35%;
+        scrollbar-background: $background;
+        scrollbar-color-hover: $primary 55%;
+        scrollbar-color-active: $primary 70%;
+    }
+    #output:focus {
+        background-tint: $foreground 3%;
     }
     #sidebar {
         width: 46;
-        border: solid $secondary;
-        padding: 1;
+        height: 100%;
+        border: none;
+        padding: 1 2;
+        background: $surface;
+        color: $primary;
     }
     #command-input {
-        border: solid $accent;
+        height: 3;
+        margin: 1;
+        border: none;
+        padding: 1 1;
+        background: $surface;
+        color: $primary;
+        background-tint: $foreground 5%;
+    }
+    #command-input:focus {
+        border: none;
+        background-tint: $foreground 5%;
+    }
+    #command-input > .input--cursor {
+        background: $accent;
+        color: $background;
+    }
+    #command-input > .input--selection {
+        background: $accent;
+        color: $background;
+    }
+    #command-input > .input--placeholder {
+        color: $secondary;
+    }
+    #command-input > .input--suggestion {
+        color: $secondary;
     }
     #autocomplete {
         height: auto;
         max-height: 10;
         display: none;
+        border: none;
+        background: $surface;
+        color: $primary;
+        background-tint: transparent 0%;
+    }
+    #autocomplete:focus {
+        background-tint: transparent 0%;
+    }
+    #autocomplete > ListItem {
+        background: $surface;
+        color: $primary;
+    }
+    #autocomplete > ListItem.-hovered {
+        background: $background;
+        color: $accent;
+    }
+    #autocomplete > ListItem.-highlight {
+        background: $background;
+        color: $accent;
+    }
+    Header {
+        background: $panel;
+        color: $primary;
+    }
+    Footer {
+        background: $panel;
+        color: $secondary;
+    }
+    FooterKey {
+        background: $panel;
+        color: $secondary;
+    }
+    FooterKey .footer-key--key {
+        background: $background;
+        color: $primary;
+    }
+    FooterKey .footer-key--description {
+        background: $panel;
+        color: $secondary;
+    }
+    FooterLabel {
+        background: $panel;
+        color: $secondary;
     }
     """
 
@@ -60,17 +169,22 @@ class ConsoleTUI(App):
     def __init__(self, engine: ConsoleApp) -> None:
         super().__init__()
         self.engine = engine
+        for palette in palettes.PALETTES.values():
+            self.register_theme(_textual_theme(palette))
+        self._theme_watch_ready = False
+        self._apply_theme()
         self.session_return_code = 0
         self.transcript: list[str] = []
         self.pending_prompt: str | None = None
         self._input_queue: queue.Queue[str] = queue.Queue()
         self._suggestions: list[str] = []
+        self._suggestion_index = 0
         self._worker: threading.Thread | None = None
 
     # ---------------------------------------------------------------- layout ---
 
     def compose(self) -> ComposeResult:
-        yield Header()
+        yield Header(icon="")
         with Horizontal(id="body"):
             with Vertical(id="main"):
                 yield RichLog(id="output", wrap=True, markup=False)
@@ -99,12 +213,18 @@ class ConsoleTUI(App):
         return self.query_one("#autocomplete", ListView)
 
     def on_mount(self) -> None:
+        self._theme_watch_ready = True
         self.engine.read = self._read
         self.engine.write = self._write
         self.engine.prompter.read = self._read
         self.engine.prompter.write = self._write
+        self.engine.on_theme_changed = self._theme_changed
+        self.engine.theme_catalog = self._theme_catalog
+        self.engine.active_theme_name = lambda: self.theme
         self.engine.is_tty = lambda: True
         self.engine.interactive_startup = True
+        self._apply_theme()
+        self._focus_input()
         self._refresh_sidebar()
         self.set_interval(0.75, self._refresh_sidebar)
         self._worker = threading.Thread(target=self._run_engine, daemon=True)
@@ -115,11 +235,51 @@ class ConsoleTUI(App):
         self.session_return_code = rc
         self.call_from_thread(self.exit, rc)
 
+    def _theme_catalog(self) -> dict[str, str]:
+        # Every registered theme is selectable through `/theme`, including
+        # Textual's built-ins: the command palette (Ctrl+P) already offers
+        # them, so `/theme` and the palette agree on what is available.
+        catalog: dict[str, str] = {}
+        for name in sorted(self.available_themes):
+            palette = palettes.PALETTES.get(name)
+            catalog[name] = palette.description if palette else "Built-in Textual theme"
+        return catalog
+
+    def _theme_changed(self) -> None:
+        self.call_from_thread(self._apply_theme)
+
+    def _apply_theme(self) -> None:
+        name = self.engine.store.config.theme
+        self.theme = name if name and name in self.available_themes else palettes.DEFAULT_PALETTE
+
+    def watch_theme(self, old_theme: str, new_theme: str) -> None:
+        # Fires for every change, including a pick from Textual's own
+        # command palette (Ctrl+P), not only from `/theme`. Persisting here
+        # keeps a single source of truth: whichever way the user changes the
+        # palette, it is remembered for the next `dep console`.
+        if not self._theme_watch_ready:
+            return
+        if new_theme == self.engine.store.config.theme:
+            return
+        self.engine.store.config.theme = new_theme
+        try:
+            self.engine.store.save()
+        except OSError as exc:
+            self._write_now(f"Cannot save palette: {exc}")
+            return
+        self._write_now(f"Palette: {new_theme}")
+
     # ------------------------------------------------------- engine bridge ---
 
     def _write(self, line: str) -> None:
         self.transcript.append(line)
         self.call_from_thread(self._append_output, line)
+
+    def _write_now(self, line: str) -> None:
+        # Used only from callbacks that already run on the UI thread (for
+        # example `watch_theme`), where `call_from_thread` would raise.
+        self.transcript.append(line)
+        self._append_output(line)
 
     def _append_output(self, line: str) -> None:
         self._output.write(line)
@@ -144,15 +304,38 @@ class ConsoleTUI(App):
 
     def _clear_prompt(self) -> None:
         self._input.placeholder = "Type /help for commands, /exit to leave"
+        self._focus_input()
 
     # ---------------------------------------------------------------- input ---
 
+    def _focus_input(self) -> None:
+        self._input.focus()
+        self._input.cursor_position = len(self._input.value)
+
     def on_input_submitted(self, event: Input.Submitted) -> None:
+        if self._suggestions:
+            self._accept_suggestion(self._suggestions[self._suggestion_index])
+            return
         value = event.value
         event.input.value = ""
         self._hide_suggestions()
         self._output.write(f"> {value}")
         self._input_queue.put(value)
+        self._focus_input()
+
+    def on_key(self, event: Key) -> None:
+        if not self._suggestions:
+            return
+        if event.key == "down":
+            self._move_suggestion(1)
+            event.stop()
+        elif event.key == "up":
+            self._move_suggestion(-1)
+            event.stop()
+
+    def _move_suggestion(self, delta: int) -> None:
+        self._suggestion_index = (self._suggestion_index + delta) % len(self._suggestions)
+        self._autocomplete.index = self._suggestion_index
 
     def on_input_changed(self, event: Input.Changed) -> None:
         value = event.value
@@ -169,19 +352,23 @@ class ConsoleTUI(App):
     def _show_suggestions(self, suggestions: Iterable[str]) -> None:
         listing = self._autocomplete
         listing.clear()
+        self._suggestion_index = 0
         for suggestion in suggestions:
             spec = next((s for s in self.engine._catalog if f"/{s.name}" == suggestion), None)
             description = f" - {spec.description}" if spec else ""
             listing.append(ListItem(Label(f"{suggestion}{description}")))
+        listing.index = 0
         listing.styles.display = "block"
 
     def _hide_suggestions(self) -> None:
         self._suggestions = []
+        self._suggestion_index = 0
+        self._autocomplete.index = None
         self._autocomplete.styles.display = "none"
 
     def action_complete(self) -> None:
         if self._suggestions:
-            self._accept_suggestion(self._suggestions[0])
+            self._accept_suggestion(self._suggestions[self._suggestion_index])
 
     def on_list_view_selected(self, event: ListView.Selected) -> None:
         index = event.list_view.index
@@ -192,7 +379,19 @@ class ConsoleTUI(App):
         self._input.value = suggestion
         self._input.cursor_position = len(suggestion)
         self._hide_suggestions()
-        self._input.focus()
+        self._focus_input()
+
+    def on_mouse_down(self, event: MouseDown) -> None:
+        if self._click_in_autocomplete(event):
+            return
+        if self._suggestions:
+            self._hide_suggestions()
+        self._focus_input()
+
+    def _click_in_autocomplete(self, event: MouseDown) -> bool:
+        if not self._suggestions or event.widget is None:
+            return False
+        return event.widget is self._autocomplete or self._autocomplete in event.widget.ancestors
 
     # --------------------------------------------------------------- sidebar ---
 
