@@ -111,7 +111,7 @@ dep commit -m "feat(DET-0004): add new detection" --yes             # non-intera
 dep console [--line]
 ```
 
-A full-screen interactive session over the commands above, built with [Textual](https://textual.textualize.io/). The layout separates an **input panel** (with slash command autocomplete, `Tab` to accept) from a **scrollable output panel**, and adds a **sidebar** with the repository, branch, environment, upstream divergence, pending files and the current detection flow. The sidebar refreshes from the same derived state the command gates use, so changes made in another terminal become visible.
+A full-screen interactive session over the commands above, built with [Textual](https://textual.textualize.io/). The layout separates an **input panel** (with slash command autocomplete, up/down to navigate and `Enter` or `Tab` to accept without running) from a **scrollable output panel**, and adds a **sidebar** with the repository, branch, environment, upstream divergence, pending files and the current detection flow. The sidebar refreshes from the same derived state the command gates use, so changes made in another terminal become visible.
 
 `dep console --line` runs the same session as a plain line-based REPL for minimal terminals. Both front-ends refuse to start when standard input is not a terminal (exit code `2`), and neither reads from a redirected stream. The existing subcommands keep their behavior and remain usable directly; the console delegates to the same handlers instead of reimplementing them. The session engine runs in a worker thread and the guided prompts are answered from the input panel, so gates, flows and delegation are identical in both front-ends.
 
@@ -120,6 +120,7 @@ The console never edits detection files, stages changes or commits on its own.
 | Command | Description |
 |---|---|
 | `/help` | List every command with its usage and a one-line description. |
+| `/theme [name]` | List the available palettes with the active one marked, or switch immediately. The selection is stored in `theme`; an unknown name is rejected without changes. |
 | `/repo [name]` | List registered repositories and select the active one (numbered prompt without an argument). |
 | `/init-repo` | Ask for a path and an optional remote URL, run `init-repo`, run `git init` when needed, leave the repository on the development branch declared in `.dep/environments.yml`, set `origin` only when a URL is given, and register the entry. A non-empty target aborts without writing anything. |
 | `/config-remote-repo [url]` | Set or replace `origin` of the active repository. Asks for confirmation before replacing, rejects empty values or values with whitespace, and rolls back `origin` if the configuration write fails. Requires an active repository. |
@@ -136,6 +137,8 @@ The console never edits detection files, stages changes or commits on its own.
 
 Unknown commands are rejected with the closest command as a suggestion and a pointer to `/help`; nothing runs.
 
+**Palettes.** `graphite` (black and dark gray), `midnight` (navy with pastel blue and lavender), `rose` (plum with pastel pink and peach) and `mint` (green-gray with pastel mint and aqua) share the same borderless layout. Switching updates the header, footer, transcript, sidebar, input, autocomplete, scrollbars, cursor and selection without restarting, losing the transcript or resetting on later commands. The sidebar fills the available height and the input uses three rows with vertical padding, a slightly lighter surface than the sidebar and a one-cell margin on every side. The output has a three-percent foreground tint, subtler than the input's five-percent tint, so it remains the darkest region. Its scrollbar is one cell wide with a dark translucent primary tone, and the header has no leading icon. `/theme` lists and accepts the four curated palettes and every theme built into Textual; Textual's own `Ctrl+P` command palette offers the same full list under "Theme", and a pick made there is persisted the same way, so either entry point remembers the selection for the next `dep console`. Line mode can list and store the preference but does not color its output.
+
 **Step gating.** Each command declares preconditions, evaluated before its handler runs: `repo_active`, `tree_clean`, `environment_is_dev`, `validation_passed` and `branch_not_protected`. A blocked command prints the reason and the command that unblocks it; there is no bypass. `/commit` still relies on the existing protected-branch refusal of `dep commit` as a second layer.
 
 **Per-detection flow.** One flow per detection id, with four steps derived from repository state: the detection exists, repository validation passes, the changes are committed, and the commit is contained in the development branch. Each step is `done`, `current` or `blocked` with a reason. Validation results are cached only after an explicit run and are invalidated when the tree fingerprint changes (a file change or a new commit). Progress is never persisted, because a derived step that outlived the repository state would lie about it.
@@ -150,6 +153,7 @@ Unknown commands are rejected with the closest command as a suggestion and a poi
 {
   "schema_version": "1.0.0",
   "active_repo": "work",
+  "theme": "midnight",
   "repos": [
     { "name": "work", "path": "/abs/path/to/work", "remote": "git@example.com:org/rules.git" },
     { "name": "lab", "path": "/abs/path/to/lab" }
@@ -157,7 +161,7 @@ Unknown commands are rejected with the closest command as a suggestion and a poi
 }
 ```
 
-The file is created on the first run, written atomically through a temporary file plus `os.replace` with mode `0600`, and never contains credentials. An entry is rejected when its path is duplicated or is not a DEP repository (`.dep/policies.yml` and `detections/` are required). Invalid JSON or an unsupported `schema_version` stops the console without overwriting the file. Nothing in it is committed or published.
+The file is created on the first run, written atomically through a temporary file plus `os.replace` with mode `0600`, and never contains credentials. An entry is rejected when its path is duplicated or is not a DEP repository (`.dep/policies.yml` and `detections/` are required). The optional `theme` string selects the palette; when it is absent or names an unavailable palette, the console uses `graphite`. Invalid JSON, an unsupported `schema_version` or a non-string `theme` stops the console without overwriting the file. Nothing in it is committed or published.
 
 ## Environments by branch
 

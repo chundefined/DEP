@@ -524,7 +524,7 @@ Commit on a work branch and open a pull request, or pass --allow-protected.
 
 `dep console` wraps the same commands in a full-screen interactive terminal with a panel-based layout. It does not replace them: every command keeps working exactly as before. The screen is divided into:
 
-- An **input panel** at the bottom, where you type slash commands. Commands **autocomplete** as you type: press `Tab` to accept the first suggestion, or the arrow keys to pick one from the list.
+- An **input panel** at the bottom, where you type slash commands. Commands **autocomplete** as you type: use the up and down arrow keys to move through the suggestions, `Enter` to accept the highlighted one, or `Tab` to accept it too. Accepting completes the command without running it; press `Enter` again to run it.
 - A **scrollable output panel** with the transcript: your commands, the guided questions and the results.
 - A **sidebar** on the right with the **active repository**, the **branch**, the **environment**, the upstream divergence, the pending files and the **progress of the detection** you are working on. It refreshes from the repository state after every command.
 
@@ -540,6 +540,7 @@ Inside the console you type slash commands:
 | Command | What it does |
 |---|---|
 | `/help` | Lists every command with its arguments and a short description |
+| `/theme [name]` | Lists the available palettes with the active one marked, or switches palette immediately without restarting |
 | `/repo [name]` | Lists the registered repositories and lets you select the active one |
 | `/init-repo` | Asks for a path and an optional remote URL, creates the repository, leaves it on the development branch and registers it |
 | `/config-remote-repo [url]` | Sets or replaces the `origin` remote of the active repository, keeping the configuration file in sync |
@@ -554,13 +555,15 @@ Inside the console you type slash commands:
 | `/commit` | Runs the same commit as `dep commit`, after checking validation and branch protection |
 | `/exit` | Leaves the console (end-of-file works too) |
 
-**Where your repositories are remembered.** The console keeps a small local file with the registered repositories (name, absolute path and optional remote URL) and which one is active. It is created on the first run and it is **outside any repository**, so it is never committed:
+**Palettes.** `/theme` lists `graphite`, `midnight`, `rose` and `mint`, plus every theme built into Textual (for example `dracula`, `nord`, `tokyo-night`); `/theme midnight` switches immediately and keeps that palette across later commands and console restarts. Textual's own `Ctrl+P` command palette also offers "Theme" with the same full list, and a pick made there persists exactly like `/theme`. `graphite` is the default black and dark gray combination, while the others keep dark backgrounds and add pastel text and accents. The sidebar fills the available height and the input has a taller padded area, a slightly lighter surface and a margin on every side in every palette. The output keeps a subtler translucent tint and a one-cell dark scrollbar; the header shows the title without a leading icon.
+
+**Where your repositories are remembered.** The console keeps a small local file with the registered repositories (name, absolute path and optional remote URL), which one is active and the optional `theme` palette preference. It is created on the first run and it is **outside any repository**, so it is never committed:
 
 1. The path in the `DEP_CONFIG` environment variable, if set.
 2. `$XDG_CONFIG_HOME/dep/config.json`, if `XDG_CONFIG_HOME` is set.
 3. `~/.config/dep/config.json` on Linux and macOS, `%APPDATA%\dep\config.json` on Windows.
 
-The file is written atomically with permissions `0600` and contains **no tokens, passwords or credentials**. If it becomes invalid, the console tells you which file is broken and stops without overwriting it, so you can fix or delete it.
+The file is written atomically with permissions `0600` and contains **no tokens, passwords or credentials**. A missing `theme` selects `graphite`; an unknown palette name falls back to `graphite` without blocking startup. If the file becomes invalid, the console tells you which file is broken and stops without overwriting it, so you can fix or delete it.
 
 The console never edits your detection files, never stages changes and never commits on its own: every write comes from a command you run.
 
