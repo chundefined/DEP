@@ -10,6 +10,7 @@ For a non-technical introduction to the project (what it is, how a detections re
 
 - Python 3.10 or higher
 - Git available in `PATH`
+- Python dependencies installed by `pip install -e .`: `pyyaml`, `jsonschema` and `textual` (for the console UI)
 
 ## Local setup
 
@@ -30,6 +31,7 @@ pytest
 | `dep init-repo <path>` | Create the structure of a new detections repository (must target an empty or non-existing directory). |
 | `dep new-detection <name> [--platform <id>]... [--repo <path>]` | Scaffold a new detection with the next `DET-NNNN` id, its folders and a standard `detection.yml` template. |
 | `dep commit [options]` | Validate the repository, warn if a detection changed without bumping its `version`, and create a Conventional Commits commit. |
+| `dep console` | Start the interactive console: a full-screen TUI with input/output panels, a status sidebar, slash autocomplete and per-detection step gating (`--line` for a plain REPL). |
 
 Exit codes: `0` success, `1` validation or workflow failure, `2` usage or repository error (for example, not a detections repository).
 
@@ -102,6 +104,64 @@ dep commit --dry-run -m "tune(DET-0001): exclude loopback NOUSER"   # only show 
 dep commit                                                          # ask for the message
 dep commit -m "feat(DET-0004): add new detection" --yes             # non-interactive
 ```
+
+### `dep console`
+
+```
+dep console [--line]
+```
+
+A full-screen interactive session over the commands above, built with [Textual](https://textual.textualize.io/). The layout separates an **input panel** (with slash command autocomplete, up/down to navigate and `Enter` or `Tab` to accept without running) from a **scrollable output panel**, and adds a **sidebar** with the repository, branch, environment, upstream divergence, pending files and the current detection flow. The sidebar refreshes from the same derived state the command gates use, so changes made in another terminal become visible.
+
+`dep console --line` runs the same session as a plain line-based REPL for minimal terminals. Both front-ends refuse to start when standard input is not a terminal (exit code `2`), and neither reads from a redirected stream. The existing subcommands keep their behavior and remain usable directly; the console delegates to the same handlers instead of reimplementing them. The session engine runs in a worker thread and the guided prompts are answered from the input panel, so gates, flows and delegation are identical in both front-ends.
+
+The console never edits detection files, stages changes or commits on its own.
+
+| Command | Description |
+|---|---|
+| `/help` | List every command with its usage and a one-line description. |
+| `/theme [name]` | List the available palettes with the active one marked, or switch immediately. The selection is stored in `theme`; an unknown name is rejected without changes. |
+| `/repo [name]` | List registered repositories and select the active one (numbered prompt without an argument). |
+| `/init-repo` | Ask for a path and an optional remote URL, run `init-repo`, run `git init` when needed, leave the repository on the development branch declared in `.dep/environments.yml`, set `origin` only when a URL is given, and register the entry. A non-empty target aborts without writing anything. |
+| `/config-remote-repo [url]` | Set or replace `origin` of the active repository. Asks for confirmation before replacing, rejects empty values or values with whitespace, and rolls back `origin` if the configuration write fails. Requires an active repository. |
+| `/status` | Repository path, branch, environment, upstream, commits ahead/behind, pending file counts, in-progress operation and the detection flow. Without an upstream, divergence is reported as unknown. Requires an active repository. |
+| `/fetch` | `git fetch --prune` with `GIT_TERMINAL_PROMPT=0`, so a missing credential fails fast. A failure is reported and the session stays open. Requires an active repository. |
+| `/view-branch` | Local branches first, then remote branches, each with the environment declared for it or `unmapped`; the current branch is marked. Requires an active repository. |
+| `/switch-branch [name]` | Switch branch. Refused with a dirty tree or an in-progress merge, rebase, cherry-pick or revert. A remote-only name creates a local tracking branch. Requires an active repository. |
+| `/create-feature <DET-ID>` | Create `feature/<DET-ID>-<slug>` from the development branch and switch to it, where the slug comes from the detection name. Requires an active repository, a clean tree and the development environment. |
+| `/new-detection` | Ask for the name and the platforms, run the existing scaffold and start a flow for the created detection. Blocked on a protected branch. |
+| `/validate [path]` | Schema validation of `detection.yml` files, defaulting to the active repository. Requires an active repository. |
+| `/validate-repo` | Repository validation through the existing handler, showing its output and exit status. Requires an active repository. |
+| `/commit` | Commit through the existing handler, after the validation and protected-branch gates. |
+| `/exit` | Leave the console with status zero. End-of-file does the same; an interrupt cancels the current input and keeps the session open. |
+
+Unknown commands are rejected with the closest command as a suggestion and a pointer to `/help`; nothing runs.
+
+**Palettes.** `graphite` (black and dark gray), `midnight` (navy with pastel blue and lavender), `rose` (plum with pastel pink and peach) and `mint` (green-gray with pastel mint and aqua) share the same borderless layout. Switching updates the header, footer, transcript, sidebar, input, autocomplete, scrollbars, cursor and selection without restarting, losing the transcript or resetting on later commands. The sidebar fills the available height and the input uses three rows with vertical padding, a slightly lighter surface than the sidebar and a one-cell margin on every side. The output has a three-percent foreground tint, subtler than the input's five-percent tint, so it remains the darkest region. Its scrollbar is one cell wide with a dark translucent primary tone, and the header has no leading icon. `/theme` lists and accepts the four curated palettes and every theme built into Textual; Textual's own `Ctrl+P` command palette offers the same full list under "Theme", and a pick made there is persisted the same way, so either entry point remembers the selection for the next `dep console`. Line mode can list and store the preference but does not color its output.
+
+**Step gating.** Each command declares preconditions, evaluated before its handler runs: `repo_active`, `tree_clean`, `environment_is_dev`, `validation_passed` and `branch_not_protected`. A blocked command prints the reason and the command that unblocks it; there is no bypass. `/commit` still relies on the existing protected-branch refusal of `dep commit` as a second layer.
+
+**Per-detection flow.** One flow per detection id, with four steps derived from repository state: the detection exists, repository validation passes, the changes are committed, and the commit is contained in the development branch. Each step is `done`, `current` or `blocked` with a reason. Validation results are cached only after an explicit run and are invalidated when the tree fingerprint changes (a file change or a new commit). Progress is never persisted, because a derived step that outlived the repository state would lie about it.
+
+**Local configuration.** The registry lives in a single JSON file outside any repository:
+
+1. `DEP_CONFIG`, when set.
+2. `$XDG_CONFIG_HOME/dep/config.json`, when `XDG_CONFIG_HOME` is set.
+3. `~/.config/dep/config.json` on Unix, `%APPDATA%\dep\config.json` on Windows.
+
+```json
+{
+  "schema_version": "1.0.0",
+  "active_repo": "work",
+  "theme": "midnight",
+  "repos": [
+    { "name": "work", "path": "/abs/path/to/work", "remote": "git@example.com:org/rules.git" },
+    { "name": "lab", "path": "/abs/path/to/lab" }
+  ]
+}
+```
+
+The file is created on the first run, written atomically through a temporary file plus `os.replace` with mode `0600`, and never contains credentials. An entry is rejected when its path is duplicated or is not a DEP repository (`.dep/policies.yml` and `detections/` are required). The optional `theme` string selects the palette; when it is absent or names an unavailable palette, the console uses `graphite`. Invalid JSON, an unsupported `schema_version` or a non-string `theme` stops the console without overwriting the file. Nothing in it is committed or published.
 
 ## Environments by branch
 

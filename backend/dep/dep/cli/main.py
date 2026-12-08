@@ -91,6 +91,33 @@ def _cmd_new_detection(args: argparse.Namespace) -> int:
     )
 
 
+def _cmd_console(args: argparse.Namespace) -> int:
+    """Run the interactive console."""
+    from dep.console.app import ConsoleApp
+    from dep.console.config import ConfigError, ConfigStore
+
+    store = ConfigStore()
+    try:
+        store.ensure()
+    except ConfigError as exc:
+        print(f"Cannot start: {exc}")
+        return 2
+
+    engine = ConsoleApp(store)
+    if args.line:
+        return engine.run()
+
+    if not sys.stdin.isatty():
+        print("dep console requires an interactive terminal (stdin is not a TTY).")
+        return 2
+
+    from dep.console.tui import ConsoleTUI
+
+    app = ConsoleTUI(engine)
+    app.run()
+    return app.session_return_code
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(prog="dep", description="Detection Engineering Platform CLI")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -178,6 +205,17 @@ def main() -> int:
         help="Root of the detections repository (default: searched upward from the current directory)",
     )
     new_detection_parser.set_defaults(func=_cmd_new_detection)
+
+    console_parser = subparsers.add_parser(
+        "console",
+        help="Start the interactive console (full-screen TUI with panels and autocomplete)",
+    )
+    console_parser.add_argument(
+        "--line",
+        action="store_true",
+        help="Use the line-based REPL instead of the full-screen TUI",
+    )
+    console_parser.set_defaults(func=_cmd_console)
 
     args = parser.parse_args()
     return args.func(args)
